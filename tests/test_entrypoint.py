@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import _isolate  # noqa: F401,E402
 from agent_boardroom import cli  # noqa: E402
 from agent_boardroom.common import BoardroomError, DeliveryUnknown  # noqa: E402
 
@@ -25,7 +26,7 @@ class EntryBoundary(unittest.TestCase):
             self.assertEqual(ctx.exception.code, code, type(exc).__name__)
 
     def _env(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PYTHONPATH")}
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "PYTHONPATH")}  # _isolate cleared ANTIGRAVITY_*
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         env["AGENT_BOARDROOM_HOME"] = os.path.join(self.tmp.name, "home")

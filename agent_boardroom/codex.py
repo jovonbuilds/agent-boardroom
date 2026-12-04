@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from datetime import datetime, timezone
 
+from . import __version__
 from .common import (BoardroomError, DeliveryUnknown, Session, Observation,
                        utc_now, validate_routing_id)
 
@@ -67,7 +68,7 @@ class Client:
             self.sock.connect(str(path or socket_path()))
             self._handshake()
             self.initialize_result = self.call("initialize", {
-                "clientInfo": {"name": "agent-boardroom", "title": "agent-boardroom messenger", "version": "0.3.0"},
+                "clientInfo": {"name": "agent-boardroom", "title": "agent-boardroom messenger", "version": __version__},
                 "capabilities": {"experimentalApi": True},
             })
             self.send_json({"method": "initialized"})
@@ -612,7 +613,7 @@ def _version_output(executable, deadline):
     """Use the shared bounded subprocess reader for the installed CLI probe.
 
     Both backends need the same time/output/reaping guarantees; keeping those in
-    br_common avoids two copies drifting as the diagnostic contract changes.
+    common.py avoids two copies drifting as the diagnostic contract changes.
     """
     from .common import run_bounded
     return run_bounded([executable, "--version"], deadline, seconds=3.0, limit=16384)
@@ -634,13 +635,17 @@ def doctor(deadline):
         rows.append({"check": "codex." + check, "status": status,
                      "detail": safe_text(str(detail)[:4096], one_line=True)})
 
-    add("socket", "ok", str(socket_path()))
+    sock_path = socket_path()
+    if os.path.exists(sock_path):
+        add("socket", "ok", str(sock_path))
+    else:
+        add("socket", "warn", f"{sock_path} not found: no Codex app-server is running (start Codex), "
+            "or AGENT_BOARDROOM_CODEX_SOCKET points elsewhere")
     try:
         from . import setup as _setup
         dest = _setup.destinations()["codex"]["dest"]
         state, detail = _setup.inspect("codex", dest, deadline)
-        add("skill", {"current": "ok", "missing": "warn", "outdated": "warn", "modified": "warn",
-                      "unmanaged": "ok", "symlink": "ok", "malformed": "warn", "unreadable": "warn"}[state],
+        add("skill", _setup.DOCTOR_STATUS[state],
             f"{state}: {detail}" + (" (run `agent-boardroom setup`)" if state in ("missing", "outdated") else ""))
     except (BoardroomError, OSError) as e:
         add("skill", "warn", f"could not inspect: {type(e).__name__}")
@@ -651,7 +656,8 @@ def doctor(deadline):
         try:
             version = _version_output(executable, deadline)
             expected = "codex-cli " + TESTED_CLI_VERSION
-            add("installed_version", "ok" if version == expected else "warn",
+            # An untested CLI version is the normal state after an update: information, not a fault.
+            add("installed_version", "ok" if version == expected else "info",
                 f"{version}; reviewed CLI: {TESTED_CLI_VERSION}; not the running-server version")
         except (BoardroomError, OSError):
             add("installed_version", "warn", "version probe unavailable or bounded")
@@ -659,13 +665,13 @@ def doctor(deadline):
     try:
         client = Client(deadline=deadline, max_receive_bytes=OBS_MAX_BYTES)
         add("control_connection", "ok", "WebSocket initialize succeeded")
-        add("running_version", "warn", "unknown; initialize has no verified server-version field")
+        add("running_version", "info", "unknown; initialize has no verified server-version field")
         listing = client.call("thread/loaded/list", {"limit": 1})
         if not isinstance(listing, dict) or not isinstance(listing.get("data"), list):
             raise _SchemaError()
         add("loaded_list", "ok", "read-only RPC succeeded")
         if not listing["data"]:
-            add("history_pagination", "warn", "unprobed: no loaded thread selected; no thread was resumed")
+            add("history_pagination", "info", "unprobed: no loaded thread selected; no thread was resumed")
         else:
             tid = listing["data"][0]
             validate_routing_id(tid, "thread id")

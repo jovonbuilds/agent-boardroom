@@ -17,7 +17,7 @@ from unittest import mock
 
 from agent_boardroom import claude
 from agent_boardroom import common
-from test_review_regressions import cli
+from test_routing_and_logging import cli
 from agent_boardroom.common import Observation, Session, BoardroomError
 
 

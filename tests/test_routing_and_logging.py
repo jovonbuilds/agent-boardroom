@@ -5,6 +5,7 @@ wrong-party replies, stale IDs resembling names, and logging failure AFTER send.
 """
 import sys as _sys, pathlib as _pl  # noqa: E401
 _sys.path.insert(0, str(_pl.Path(__file__).resolve().parent.parent))  # the repo root holds the modules
+import _isolate  # noqa: F401,E402  (before anything loads the CLI)
 import argparse
 import hashlib
 import importlib.machinery

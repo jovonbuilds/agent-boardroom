@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from agent_boardroom.common import Observation, Session
-from test_review_regressions import cli
+from test_routing_and_logging import cli
 
 
 class D33Independent(unittest.TestCase):

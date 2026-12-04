@@ -44,13 +44,16 @@ from .common import BoardroomError, safe_text
 
 MANIFEST = ".agent-boardroom-manifest.json"
 SKILL_DIR = "agent-boardroom"
-BUNDLED = ("claude", "codex")
+BUNDLED = ("claude", "codex", "antigravity")
 TOOL, SCHEMA = "agent-boardroom", 1
 MANIFEST_MAX = 64 * 1024
 FILE_MAX = 4 * 1024 * 1024
 FILES_MAX = 64
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _VERSION_RE = re.compile(r"^[0-9A-Za-z.+-]{1,64}$")
+# How doctor rates each skill state (both backends use this one table).
+DOCTOR_STATUS = {"current": "ok", "missing": "warn", "outdated": "warn", "modified": "warn",
+                 "unmanaged": "ok", "symlink": "ok", "malformed": "warn", "unreadable": "warn"}
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
@@ -181,13 +184,17 @@ def read_manifest(dest, deadline=None):
 
 # ---------------------------------------------------------------- destinations
 
-def destinations(claude_home=None, codex_home=None):
-    """Default skill destinations. Codex's documented user-skill path is ~/.agents/skills."""
+def destinations(claude_home=None, codex_home=None, antigravity_home=None):
+    """Default skill destinations. Codex's documented user-skill path is ~/.agents/skills;
+    Antigravity's global customization root is ~/.gemini/config (its skills live in skills/)."""
     claude_home = Path(claude_home or os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     codex_home = Path(codex_home or os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    antigravity_home = Path(antigravity_home or Path.home() / ".gemini" / "antigravity-cli")
     return {
         "claude": {"home": claude_home, "dest": claude_home / "skills" / SKILL_DIR},
         "codex": {"home": codex_home, "dest": Path.home() / ".agents" / "skills" / SKILL_DIR},
+        "antigravity": {"home": antigravity_home,
+                        "dest": antigravity_home.parent / "config" / "skills" / SKILL_DIR},
     }
 
 
@@ -350,6 +357,10 @@ def install_one(agent, dest, force=False, adopt=False, dry_run=False, deadline=N
     # Symlinked or special leaves among the paths we'd touch are refused before any backup (P1).
     # "Touch" covers the bundle paths AND, for a managed dir, every manifest path (a retired file
     # that was locally modified is backed up by --force too, so it is preflighted as well).
+    if state == "unmanaged" and _lstat_kind(dest) != "dir":
+        # A file (or anything else) where the skill directory should be: --adopt can't take that
+        # over, and saying "would be adopted" in a dry run would be a promise the real run breaks.
+        return False, "refused", f"{a['detail']}. Move it aside to let setup install here."
     if state == "unmanaged":
         touch = [n for n in bundle if n in a["conflicts"]]
     elif a["manifest"]:
@@ -436,6 +447,8 @@ def add_parser(sub):
     sp = sub.add_parser("setup", help="install the bundled agent skills, then run doctor")
     sp.add_argument("--claude", action="store_true", help="select the Claude Code skill (creates its dir)")
     sp.add_argument("--codex", action="store_true", help="select the Codex skill (creates its dir)")
+    sp.add_argument("--antigravity", action="store_true",
+                    help="select the Antigravity CLI skill (creates its dir)")
     sp.add_argument("--dry-run", action="store_true", help="print what would change; create nothing")
     sp.add_argument("--force", action="store_true", help="replace locally changed managed files (backed up)")
     sp.add_argument("--adopt", action="store_true", help="take over an existing unmanaged skill dir (backed up)")
@@ -495,7 +508,7 @@ def cmd_setup(a, dests=None, run_doctor=None):
         for note in notes:
             print(safe_text(f"[--] {note}", one_line=True))
         if not targets:
-            print("[--] no targets selected; pass --claude and/or --codex")
+            print("[--] no targets selected; pass --claude, --codex and/or --antigravity")
         if a.dry_run:
             print("[--] dry run: nothing was created, written or removed")
     if not a.uninstall and not a.dry_run and not a.no_doctor and not a.json:

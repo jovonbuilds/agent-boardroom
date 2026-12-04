@@ -19,7 +19,7 @@ from agent_boardroom import __version__, setup  # noqa: E402
 
 
 def ns(**kw):
-    base = dict(claude=False, codex=False, dry_run=False, force=False, adopt=False,
+    base = dict(claude=False, codex=False, antigravity=False, dry_run=False, force=False, adopt=False,
                 uninstall=False, no_doctor=True, json=True)
     base.update(kw)
     return argparse.Namespace(**base)
@@ -30,7 +30,8 @@ class SetupHarness(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
-        self.homes = {"claude": root / "claude-home", "codex": root / "codex-home"}
+        self.homes = {"claude": root / "claude-home", "codex": root / "codex-home",
+                      "antigravity": root / "antigravity-home"}
         self.dests = {n: {"home": self.homes[n], "dest": root / f"{n}-skills" / "agent-boardroom"} for n in self.homes}
 
     def run_setup(self, **kw):
@@ -59,6 +60,15 @@ class TargetSelection(SetupHarness):
         self.assertEqual([x["agent"] for x in r["results"]], ["codex"])
         self.assertIn("SKILL.md", self.files("codex"))
         self.assertIn(setup.MANIFEST, self.files("codex"))
+
+    def test_antigravity_is_a_target_with_its_own_skill(self):
+        code, r = self.run_setup(antigravity=True)
+        self.assertEqual(code, 0)
+        self.assertEqual([x["agent"] for x in r["results"]], ["antigravity"])
+        text = (self.dests["antigravity"]["dest"] / "SKILL.md").read_text()
+        self.assertIn("agent-boardroom (Antigravity)", text)
+        real = setup.destinations(antigravity_home="/x/.gemini/antigravity-cli")["antigravity"]["dest"]
+        self.assertEqual(str(real), "/x/.gemini/config/skills/agent-boardroom")
 
     def test_no_targets_is_an_error(self):
         code, r = self.run_setup()

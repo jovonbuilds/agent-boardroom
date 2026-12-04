@@ -32,7 +32,8 @@ import time
 from .common import (BoardroomError, DeliveryUnknown, Observation, Session, run_bounded, safe_text,
                        utc_now, validate_routing_id)
 
-SESS_DIR = os.path.expanduser(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"), "sessions"))
+# `or`, not a .get default: an EMPTY CLAUDE_CONFIG_DIR must not turn this into the relative path "sessions".
+SESS_DIR = os.path.expanduser(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude", "sessions"))
 WIRE_CAP_UTF16 = 1_048_576
 WIRE_MARGIN_UTF16 = 4096  # headroom so a payload near the cap never trips it on a rounding difference
 
@@ -48,7 +49,7 @@ def _alive(pid):
 
 
 def _records():
-    for path in glob.glob(os.path.join(SESS_DIR, "*.json")):
+    for path in glob.glob(os.path.join(glob.escape(SESS_DIR), "*.json")):
         try:
             with open(path) as fh:
                 rec = json.load(fh)
@@ -229,7 +230,7 @@ def supported_levels():
 
 
 def _config_dir():
-    return os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude"))
+    return os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
 
 
 def _slug(cwd):
@@ -282,7 +283,8 @@ def _project(rec):
     att = rec.get("attachment") if isinstance(rec.get("attachment"), dict) else {}
     att_origin = att.get("origin") if isinstance(att.get("origin"), dict) else {}
     return {"att_type": att.get("type"), "att_source_uuid": att.get("source_uuid"),
-            "att_origin_kind": att_origin.get("kind"), "att_origin_msg_id": att_origin.get("msg_id"),"type": rec.get("type"), "uuid": rec.get("uuid"), "parentUuid": rec.get("parentUuid"),
+            "att_origin_kind": att_origin.get("kind"), "att_origin_msg_id": att_origin.get("msg_id"),
+            "type": rec.get("type"), "uuid": rec.get("uuid"), "parentUuid": rec.get("parentUuid"),
             "sessionId": rec.get("sessionId"), "isSidechain": rec.get("isSidechain"),
             "isApiErrorMessage": rec.get("isApiErrorMessage"), "timestamp": rec.get("timestamp"),
             "has_origin": origin is not None and "kind" in origin,
@@ -627,11 +629,13 @@ def doctor(deadline):
         if installed in verified:
             add("claude version", "ok", f"installed {installed} is a tested version ({', '.join(verified)})")
         else:
-            add("claude version", "warn", f"installed {installed}; the private protocol was verified only "
-                f"against {', '.join(verified) or 'none'}. Re-check it (see docs/DESIGN.md) before relying on it.")
+            # Claude Code updates itself constantly, so an untested version is the normal state, not
+            # a fault: it is information. The checks below (registry shape, transcript) are what
+            # actually show whether the private interface still looks right.
+            add("claude version", "info", f"installed {installed}; verified against {', '.join(verified) or 'none'}. "
+                "Normal after an update; if sends or receipts stop working, suspect this first (docs/DESIGN.md).")
     except (BoardroomError, OSError):
         add("claude version", "warn", "could not run `claude --version` within its bounds")
-    add("claude version scope", "ok", "installed version is not proof of what running sessions use")
 
     live_cwd = {}  # sessionId -> cwd, gathered within the bounded scan (initialized before any branch)
     if os.path.isdir(SESS_DIR):
@@ -652,19 +656,19 @@ def doctor(deadline):
                         live_cwd.setdefault(rec["sessionId"], []).append(rec.get("cwd"))
             except (OSError, ValueError, AttributeError):
                 pass
-        add("claude sessions", "warn" if bounded or not live else "ok",
+        add("claude sessions", "warn" if bounded else ("ok" if live else "info"),
             f"{SESS_DIR}: {live} live, {total - live} stale or unreadable (not deleted)"
             + ("; scan bounded, counts are partial" if bounded else ""))
     else:
-        add("claude sessions", "error", f"{SESS_DIR} does not exist")
+        # Not an error: a Codex-only machine has no Claude registry and the tool still works there.
+        add("claude sessions", "warn", f"{SESS_DIR} does not exist (Claude Code not installed, or never run)")
 
     # Skill status: read-only classification of the installed skill copy (see setup.inspect).
     try:
         from . import setup as _setup
         dest = _setup.destinations()["claude"]["dest"]
         state, detail = _setup.inspect("claude", dest, deadline)
-        add("claude skill", {"current": "ok", "missing": "warn", "outdated": "warn", "modified": "warn",
-                             "unmanaged": "ok", "symlink": "ok", "malformed": "warn", "unreadable": "warn"}[state],
+        add("claude skill", _setup.DOCTOR_STATUS[state],
             f"{state}: {detail}" + (" (run `agent-boardroom setup`)" if state in ("missing", "outdated") else ""))
     except (BoardroomError, OSError) as e:
         add("claude skill", "warn", f"could not inspect: {type(e).__name__}")

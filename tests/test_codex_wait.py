@@ -9,7 +9,7 @@ from unittest import mock
 from agent_boardroom import codex
 from agent_boardroom.common import Session
 from test_codex_observations import page, user, output, turn
-from test_review_regressions import cli
+from test_routing_and_logging import cli
 
 
 def scan(entries, status):
